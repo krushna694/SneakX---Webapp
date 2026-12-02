@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+
+import {
+    useCallback,
+    useEffect,
+    useRef,
+    useState,
+} from "react";
+
 import { WishlistContext } from "./WishlistContext";
 
 import {
@@ -12,13 +19,20 @@ function WishlistProvider({ children }) {
     const [wishlistLoading, setWishlistLoading] = useState(false);
     const [wishlistError, setWishlistError] = useState(null);
 
+    // Track the latest wishlist request
+    const wishlistRequestId = useRef(0);
+    const authSessionId = useRef(0);
     // ==========================================
     // RESET WISHLIST STATE
     // ==========================================
 
     const resetWishlistState = useCallback(() => {
+        wishlistRequestId.current += 1;
+        authSessionId.current += 1;
+
         setWishlistItems([]);
         setWishlistError(null);
+        setWishlistLoading(false);
     }, []);
 
     // ==========================================
@@ -53,19 +67,19 @@ function WishlistProvider({ children }) {
          *
          * Backend:
          *
-         * id            = wishlist item ID
-         * productId     = actual product ID
-         * productName   = product name
+         * wishlistItemId = wishlist item ID
+         * productId      = actual product ID
+         * productName    = product name
          *
          * Frontend:
          *
-         * id            = actual product ID
-         * name          = product name
+         * id             = actual product ID
+         * name           = product name
          */
 
         return items.map((item) => ({
             id: item.productId,
-            wishlistItemId: item.id,
+            wishlistItemId: item.wishlistItemId,
 
             name: item.productName,
             brand: item.brand,
@@ -74,9 +88,11 @@ function WishlistProvider({ children }) {
             imageUrl: item.imageUrl,
 
             price: Number(item.price ?? 0),
+
             discountPercentage: Number(
-                item.discount ?? 0
+                item.discountPercentage ?? 0
             ),
+
             discountedPrice: Number(
                 item.discountedPrice ??
                 item.price ??
@@ -90,6 +106,7 @@ function WishlistProvider({ children }) {
              * These will be populated separately
              * when required by the UI.
              */
+
             category: item.category ?? null,
             variants: item.variants ?? [],
         }));
@@ -108,6 +125,9 @@ function WishlistProvider({ children }) {
             return;
         }
 
+        // Identify this specific request
+        const requestId = ++wishlistRequestId.current;
+
         try {
             setWishlistLoading(true);
             setWishlistError(null);
@@ -115,14 +135,17 @@ function WishlistProvider({ children }) {
             const response = await getWishlistApi();
 
             /*
-             * Make sure the user did not logout
-             * while the request was running.
+             * Verify that this request is still current
+             * and belongs to the same authenticated session.
              */
+
             const currentToken =
                 localStorage.getItem("sneakx_token");
 
-            if (!currentToken) {
-                resetWishlistState();
+            if (
+                requestId !== wishlistRequestId.current ||
+                currentToken !== token
+            ) {
                 return;
             }
 
@@ -130,7 +153,21 @@ function WishlistProvider({ children }) {
                 normalizeWishlist(response);
 
             setWishlistItems(normalizedWishlist);
+
         } catch (error) {
+
+            /*
+             * Ignore errors from outdated requests
+             * or previous authenticated sessions.
+             */
+
+            if (
+                requestId !== wishlistRequestId.current ||
+                localStorage.getItem("sneakx_token") !== token
+            ) {
+                return;
+            }
+
             console.error(
                 "Failed to load wishlist:",
                 error
@@ -140,8 +177,13 @@ function WishlistProvider({ children }) {
                 error?.response?.data?.message ||
                 "Failed to load wishlist"
             );
+
         } finally {
-            setWishlistLoading(false);
+
+            // Only the latest request controls loading state
+            if (requestId === wishlistRequestId.current) {
+                setWishlistLoading(false);
+            }
         }
     }, [
         normalizeWishlist,
@@ -219,81 +261,110 @@ function WishlistProvider({ children }) {
     // ADD TO WISHLIST
     // ==========================================
 
+
     const addToWishlist = async (product) => {
         if (!product?.id) {
-            console.error(
-                "Cannot add product without an ID"
-            );
+            console.error("Cannot add product without an ID");
+            return;
+        }
 
+        const token = localStorage.getItem("sneakx_token");
+        const sessionId = authSessionId.current;
+
+        if (!token) {
             return;
         }
 
         try {
             setWishlistError(null);
 
-            const response =
-                await addToWishlistApi(product.id);
+            const response = await addToWishlistApi(product.id);
 
-            const normalizedWishlist =
-                normalizeWishlist(response);
+            // Prevent outdated requests from changing another session
+            if (
+                localStorage.getItem("sneakx_token") !== token ||
+                authSessionId.current !== sessionId
+            ) {
+                return;
+            }
 
+            const normalizedWishlist = normalizeWishlist(response);
             setWishlistItems(normalizedWishlist);
 
             return response;
-        } catch (error) {
-            console.error(
-                "Failed to add product to wishlist:",
-                error
-            );
 
-            setWishlistError(
-                error?.response?.data?.message ||
-                "Failed to add product to wishlist"
-            );
+        } catch (error) {
+            // Ignore errors from an outdated session
+            if (
+                localStorage.getItem("sneakx_token") === token &&
+                authSessionId.current === sessionId
+            ) {
+                console.error("Failed to add product to wishlist:", error);
+
+                setWishlistError(
+                    error?.response?.data?.message ||
+                    "Failed to add product to wishlist"
+                );
+            }
 
             throw error;
         }
     };
+
 
     // ==========================================
     // REMOVE FROM WISHLIST
     // ==========================================
 
-    const removeFromWishlist = async (
-        productId
-    ) => {
+
+    const removeFromWishlist = async (productId) => {
         if (!productId) {
+            return;
+        }
+
+        const token = localStorage.getItem("sneakx_token");
+        const sessionId = authSessionId.current;
+
+        if (!token) {
             return;
         }
 
         try {
             setWishlistError(null);
 
-            const response =
-                await removeFromWishlistApi(
-                    productId
-                );
+            const response = await removeFromWishlistApi(productId);
 
-            const normalizedWishlist =
-                normalizeWishlist(response);
+            // Prevent outdated requests from changing another session
+            if (
+                localStorage.getItem("sneakx_token") !== token ||
+                authSessionId.current !== sessionId
+            ) {
+                return;
+            }
 
+            const normalizedWishlist = normalizeWishlist(response);
             setWishlistItems(normalizedWishlist);
 
             return response;
-        } catch (error) {
-            console.error(
-                "Failed to remove product from wishlist:",
-                error
-            );
 
-            setWishlistError(
-                error?.response?.data?.message ||
-                "Failed to remove product from wishlist"
-            );
+        } catch (error) {
+            // Ignore errors from an outdated session
+            if (
+                localStorage.getItem("sneakx_token") === token &&
+                authSessionId.current === sessionId
+            ) {
+                console.error("Failed to remove product from wishlist:", error);
+
+                setWishlistError(
+                    error?.response?.data?.message ||
+                    "Failed to remove product from wishlist"
+                );
+            }
 
             throw error;
         }
     };
+
 
     // ==========================================
     // CHECK WISHLIST
