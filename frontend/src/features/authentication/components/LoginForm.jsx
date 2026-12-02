@@ -71,9 +71,20 @@ function LoginForm() {
                 return;
             }
 
-            navigate("/", {
-                replace: true,
-            });
+            const redirectTo = location.state?.from;
+
+            navigate(
+                redirectTo
+                    ? {
+                        pathname: redirectTo.pathname,
+                        search: redirectTo.search,
+                        hash: redirectTo.hash,
+                    }
+                    : "/",
+                {
+                    replace: true,
+                }
+            );
 
         } finally {
             setIsLoading(false);
@@ -384,17 +395,17 @@ function LoginForm() {
                     whileHover={
                         !isLoading
                             ? {
-                                  y: -1,
-                                  boxShadow:
-                                      "0 8px 20px rgba(0,0,0,0.14)",
-                              }
+                                y: -1,
+                                boxShadow:
+                                    "0 8px 20px rgba(0,0,0,0.14)",
+                            }
                             : undefined
                     }
                     whileTap={
                         !isLoading
                             ? {
-                                  scale: 0.98,
-                              }
+                                scale: 0.98,
+                            }
                             : undefined
                     }
                     transition={{
