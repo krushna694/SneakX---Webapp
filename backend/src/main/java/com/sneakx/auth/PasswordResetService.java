@@ -29,6 +29,8 @@ public class PasswordResetService {
 
         private final PasswordEncoder passwordEncoder;
 
+        private final PasswordResetAttemptService passwordResetAttemptService;
+
         private final SecureRandom secureRandom = new SecureRandom();
 
         @Value("${otp.log-console:false}")
@@ -43,12 +45,13 @@ public class PasswordResetService {
         public PasswordResetService(
                         UserRepository userRepository,
                         PasswordResetTokenRepository passwordResetTokenRepository,
-                        PasswordEncoder passwordEncoder) {
+                        PasswordEncoder passwordEncoder,
+                        PasswordResetAttemptService passwordResetAttemptService) {
+
                 this.userRepository = userRepository;
-
                 this.passwordResetTokenRepository = passwordResetTokenRepository;
-
                 this.passwordEncoder = passwordEncoder;
+                this.passwordResetAttemptService = passwordResetAttemptService;
         }
 
         /**
@@ -179,13 +182,10 @@ public class PasswordResetService {
 
                 if (!validOtp) {
 
-                        resetToken.incrementAttempts();
+                        int attempts = passwordResetAttemptService
+                                        .recordFailedAttempt(resetToken.getId());
 
-                        passwordResetTokenRepository.save(
-                                        resetToken);
-
-                        int remainingAttempts = MAX_OTP_ATTEMPTS
-                                        - resetToken.getAttempts();
+                        int remainingAttempts = MAX_OTP_ATTEMPTS - attempts;
 
                         if (remainingAttempts <= 0) {
                                 throw new IllegalArgumentException(
